@@ -4,6 +4,13 @@
     android:title="@string/pref_performance_title">
 
     <SwitchPreferenceCompat
+        android:key="adaptive_motion"
+        android:title="@string/adaptive_title"
+        android:summary="@string/adaptive_summary"
+        android:defaultValue="true"
+        app:iconSpaceReserved="false" />
+
+    <SwitchPreferenceCompat
         android:defaultValue="true"
         android:key="log_satellite_locations"
         android:summary="@string/listeners_gps_summary"

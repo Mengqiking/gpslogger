@@ -1,0 +1,12 @@
+<resources>
+    <string name="adaptive_title">自适应运动记录（测试）</string>
+    <string name="adaptive_summary">通过加速度和速度估算。优先于固定间隔和显著运动开关。修改后请停止并重新开始记录。</string>
+    <string-array name="motion_labels">
+        <item>≈ 未知</item>
+        <item>≈ 静止</item>
+        <item>≈ 步行</item>
+        <item>≈ 跑步</item>
+        <item>≈ 骑行</item>
+        <item>≈ 乘车</item>
+    </string-array>
+</resources>

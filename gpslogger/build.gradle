@@ -66,9 +66,9 @@ android {
             shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.txt'
             debuggable true
-            applicationIdSuffix ".debug"
+            applicationIdSuffix ".adaptive"
             versionNameSuffix "-DEBUG"
-            resValue "string", "app_name", "@string/app_name_debug"
+            resValue "string", "app_name", "GPSLogger Adaptive"
             manifestPlaceholders = [
                     appIcon: "@mipmap/gpsloggericon_debug"
             ]

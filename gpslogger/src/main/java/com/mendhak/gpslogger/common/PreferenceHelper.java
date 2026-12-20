@@ -37,6 +37,7 @@ public class PreferenceHelper {
 
     private static PreferenceHelper instance = null;
     private SharedPreferences prefs;
+    public volatile String motionStatus; // Session-only display text. Never persisted.
     private static final Logger LOG = Logs.of(PreferenceHelper.class);
 
     /**

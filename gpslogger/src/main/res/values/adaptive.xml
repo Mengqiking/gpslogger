@@ -1,0 +1,12 @@
+<resources>
+    <string name="adaptive_title">Adaptive motion tracking (beta)</string>
+    <string name="adaptive_summary">Restart logging after changing. Overrides fixed interval and significant motion gate. Estimates from acceleration and speed.</string>
+    <string-array name="motion_labels">
+        <item>≈ Unknown</item>
+        <item>≈ Still</item>
+        <item>≈ Walking</item>
+        <item>≈ Running</item>
+        <item>≈ Cycling</item>
+        <item>≈ Vehicle</item>
+    </string-array>
+</resources>

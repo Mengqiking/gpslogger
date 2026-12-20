@@ -167,7 +167,9 @@ public class GpsDetailedViewFragment extends GenericViewFragment {
 
             }
 
-            if (preferenceHelper.getMinimumLoggingInterval() > 0) {
+            if (preferenceHelper.motionStatus != null) {
+                txtFrequency.setText(preferenceHelper.motionStatus);
+            } else if (preferenceHelper.getMinimumLoggingInterval() > 0) {
                 String descriptiveTime = Strings.getDescriptiveDurationString(preferenceHelper.getMinimumLoggingInterval(),
                         getActivity().getApplicationContext());
 

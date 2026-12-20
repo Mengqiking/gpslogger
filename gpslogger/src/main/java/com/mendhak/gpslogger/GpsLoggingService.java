@@ -162,6 +162,7 @@ public class GpsLoggingService extends Service  {
 
     @Override
     public void onDestroy() {
+        releaseMotion();
         LOG.warn(SessionLogcatAppender.MARKER_INTERNAL, "GpsLoggingService is being destroyed by Android OS.");
         unregisterEventBus();
         removeNotification();
@@ -454,9 +455,32 @@ public class GpsLoggingService extends Service  {
         }
     }
 
-    /**
-     * Resets the form, resets file name if required, reobtains preferences
-     */
+    private MotionTracker motion;
+    private int effectiveInterval() {
+        return motion == null ? preferenceHelper.getMinimumLoggingInterval() : motion.mode().seconds;
+    }
+
+    private void releaseMotion() {
+        if (motion != null) motion.close();
+        motion = null;
+        preferenceHelper.motionStatus = null;
+    }
+
+    private void publishMotion() {
+        if (motion == null) return;
+        MotionPolicy.Mode mode = motion.mode();
+        preferenceHelper.motionStatus = getResources().getStringArray(R.array.motion_labels)[mode.ordinal()]
+                + " · " + mode.seconds + " s";
+    }
+
+    private void resumeMotion() {
+        if (!session.isStarted() || motion == null) return;
+        publishMotion();
+        showNotification();
+        stopAlarm();
+        startGpsManager();
+    }
+
     protected void startLogging() {
         LOG.debug(".");
         session.setAddNewTrackSegment(true);
@@ -475,6 +499,11 @@ public class GpsLoggingService extends Service  {
         }
 
         session.setStarted(true);
+        releaseMotion();
+        if (!session.isSinglePointMode() && preferenceHelper.getSharedPreferences().getBoolean("adaptive_motion", true)) {
+            motion = new MotionTracker((SensorManager) getSystemService(SENSOR_SERVICE), this::resumeMotion);
+            publishMotion();
+        }
 
         resetAutoSendTimersIfNecessary();
         showNotification();
@@ -499,7 +528,7 @@ public class GpsLoggingService extends Service  {
         // Here, let's cancel the existing sensor then set it up again,
         // without resetting the userStillSinceTimeStamp.
 
-        if(!preferenceHelper.shouldLogOnlyIfSignificantMotion()) {
+        if(motion != null || !preferenceHelper.shouldLogOnlyIfSignificantMotion()) {
             return;
         }
 
@@ -513,7 +542,7 @@ public class GpsLoggingService extends Service  {
     }
     private void setupSignificantMotionSensor(){
 
-        if(!preferenceHelper.shouldLogOnlyIfSignificantMotion()) {
+        if(motion != null || !preferenceHelper.shouldLogOnlyIfSignificantMotion()) {
             return;
         }
 
@@ -579,6 +608,7 @@ public class GpsLoggingService extends Service  {
      * Stops logging, removes notification, stops GPS manager, stops email timer
      */
     public void stopLogging() {
+        releaseMotion();
         LOG.debug(".");
         session.setAddNewTrackSegment(true);
         session.setTotalTravelled(0);
@@ -660,6 +690,7 @@ public class GpsLoggingService extends Service  {
             notificationTime = session.getCurrentLocationInfo().getTime();
         }
 
+        if (motion != null) contentText = preferenceHelper.motionStatus + " · " + contentText;
         if (nfc == null) {
 
             nfc = new NotificationCompat.Builder(getApplicationContext(), NotificationChannelNames.GPSLOGGER_DEFAULT)
@@ -727,7 +758,7 @@ public class GpsLoggingService extends Service  {
         //If the user has been still for more than the minimum seconds
         if(userHasBeenStillForTooLong()) {
 
-            if(preferenceHelper.shouldLogOnlyIfSignificantMotion() && session.getUserStillSinceTimeStamp() > 0){
+            if((motion == null && preferenceHelper.shouldLogOnlyIfSignificantMotion()) && session.getUserStillSinceTimeStamp() > 0){
                 long howLongSinceSignificantMotionSensorCreated = System.currentTimeMillis() - session.getSignificantMotionSensorCreationTimeStamp();
                 if(howLongSinceSignificantMotionSensorCreated > 5 * 60 * 1000){
                     LOG.debug("Significant motion sensor has been created for more than 5 minutes, resetting sensor.");
@@ -872,12 +903,12 @@ public class GpsLoggingService extends Service  {
     }
 
     private boolean userHasBeenStillForTooLong() {
-        if(!preferenceHelper.shouldLogOnlyIfSignificantMotion()){
+        if(motion != null || !preferenceHelper.shouldLogOnlyIfSignificantMotion()){
             return false;
         }
 
         boolean hasBeenStill = !session.hasDescription() && !session.isSinglePointMode() &&
-                (session.getUserStillSinceTimeStamp() > 0 && (System.currentTimeMillis() - session.getUserStillSinceTimeStamp()) > (preferenceHelper.getMinimumLoggingInterval() * 1000));
+                (session.getUserStillSinceTimeStamp() > 0 && (System.currentTimeMillis() - session.getUserStillSinceTimeStamp()) > (effectiveInterval() * 1000));
 
         if (hasBeenStill && preferenceHelper.getSignificantMotionBypassInterval() >= 1) {
             long bypassIntervalInMillis = preferenceHelper.getSignificantMotionBypassInterval() * 60 * 1000L;
@@ -1068,7 +1099,7 @@ public class GpsLoggingService extends Service  {
         // However, if it's a passive location, disregard the time filter
         if (!isPassiveLocation && !session.hasDescription()
                 && !session.isSinglePointMode()
-                && (currentTimeStamp - session.getLatestTimeStamp()) < (preferenceHelper.getMinimumLoggingInterval() * 1000)) {
+                && (currentTimeStamp - session.getLatestTimeStamp()) < (effectiveInterval() * 1000)) {
             LOG.debug("Received location, but minimum logging interval has not passed. Ignoring.");
             return;
         }
@@ -1180,6 +1211,11 @@ public class GpsLoggingService extends Service  {
                 }
 
             }
+        }
+
+        if (motion != null && !isPassiveLocation) {
+            motion.observe(loc);
+            publishMotion();
         }
 
         //Don't do anything until the user-defined distance has been traversed
@@ -1338,14 +1374,14 @@ public class GpsLoggingService extends Service  {
         nextPointAlarmManager.cancel(pi);
 
         if(AlarmManagerCompat.canScheduleExactAlarms(nextPointAlarmManager)){
-            LOG.debug("Setting exact alarm for {}s", preferenceHelper.getMinimumLoggingInterval());
+            LOG.debug("Setting exact alarm for {}s", effectiveInterval());
             AlarmManagerCompat.setExactAndAllowWhileIdle(nextPointAlarmManager, AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + preferenceHelper.getMinimumLoggingInterval() * 1000L, pi);
+                    SystemClock.elapsedRealtime() + effectiveInterval() * 1000L, pi);
         }
         else {
-            LOG.debug("Setting inexact alarm for {}s (exact alarm disallowed/not available)", preferenceHelper.getMinimumLoggingInterval());
+            LOG.debug("Setting inexact alarm for {}s (exact alarm disallowed/not available)", effectiveInterval());
             AlarmManagerCompat.setAndAllowWhileIdle(nextPointAlarmManager, AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + preferenceHelper.getMinimumLoggingInterval() * 1000L, pi);
+                    SystemClock.elapsedRealtime() + effectiveInterval() * 1000L, pi);
         }
     }
 

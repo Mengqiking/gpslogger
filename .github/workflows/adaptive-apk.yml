@@ -1,0 +1,38 @@
+name: GPSLogger Adaptive APK
+on:
+  push:
+    branches: [adaptive-motion]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check motion transitions
+        run: |
+          javac -d /tmp/checks gpslogger/src/main/java/com/mendhak/gpslogger/MotionPolicy.java checks/MotionCheck.java
+          java -cp /tmp/checks com.mendhak.gpslogger.MotionCheck
+      - name: Build standalone test APK
+        run: bash gradlew :gpslogger:assembleDebug --no-configuration-cache --stacktrace
+      - name: Verify APK
+        run: |
+          cp gpslogger/build/outputs/apk/debug/gpslogger-debug.apk GPSLogger-Adaptive.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify GPSLogger-Adaptive.apk
+          sha256sum GPSLogger-Adaptive.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GPSLogger-Adaptive
+          path: |
+            GPSLogger-Adaptive.apk
+            SHA256SUMS
+          if-no-files-found: error
