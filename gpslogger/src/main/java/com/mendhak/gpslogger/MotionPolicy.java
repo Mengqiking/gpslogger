@@ -3,7 +3,7 @@ package com.mendhak.gpslogger;
 /** Monotonic times in milliseconds. No coordinates or Android dependencies. */
 final class MotionPolicy {
     enum Mode {
-        UNKNOWN(60), STILL(900), WALK(15), RUN(5), BIKE(5), VEHICLE(10);
+        UNKNOWN(60), STILL(900), WALK(15), RUN(10), BIKE(5), VEHICLE(10), MOVING(10);
         final int seconds;
         Mode(int seconds) { this.seconds = seconds; }
     }
@@ -11,6 +11,7 @@ final class MotionPolicy {
     private Mode mode = Mode.UNKNOWN, candidate = Mode.UNKNOWN;
     private long quietSince = -1, lastFix = -1, lastImpulse = -1;
     private int votes, impulses;
+    private long lastMotion = -1;
     Mode current() { return mode; }
 
     private void select(Mode next) {
@@ -28,7 +29,12 @@ final class MotionPolicy {
         lastFix = now;
         if (speed < 0.55) {
             votes = 0;
+            if (lastMotion >= 0 && now - lastMotion < 10000) {
+                quietSince = -1;
+                return;
+            }
             if (!stationaryEvidence) {
+                if (mode != Mode.STILL) select(Mode.UNKNOWN);
                 quietSince = -1;
                 return;
             }
@@ -37,9 +43,13 @@ final class MotionPolicy {
             return;
         }
         quietSince = -1;
+        lastMotion = now;
         Mode next = speed < 2.3 ? Mode.WALK : speed < 4.5 ? Mode.RUN
                 : speed < 9 ? Mode.BIKE : Mode.VEHICLE;
-        if (mode == Mode.STILL || mode == Mode.UNKNOWN) select(Mode.WALK);
+        // Avoid inaccurate labels when a fast fix is the first observation.
+        if (mode == Mode.STILL || mode == Mode.UNKNOWN) {
+            mode = next == Mode.WALK ? Mode.WALK : Mode.MOVING;
+        }
         if (candidate != next) {
             candidate = next;
             votes = 0;
@@ -50,7 +60,7 @@ final class MotionPolicy {
     boolean leaveStill() {
         if (mode != Mode.STILL) return false;
         quietSince = -1;
-        select(Mode.WALK);
+        select(Mode.MOVING);
         return true;
     }
 
@@ -59,11 +69,12 @@ final class MotionPolicy {
         if (lastImpulse >= 0 && now - lastImpulse < 150) return false;
         if (now - lastImpulse > 2000) impulses = 0;
         lastImpulse = now;
-        quietSince = -1;
         if (++impulses < 3) return false;
+        lastMotion = now;
+        quietSince = -1;
         impulses = 0;
         if (mode != Mode.STILL && mode != Mode.UNKNOWN) return false;
-        select(Mode.WALK);
+        select(Mode.MOVING);
         return true;
     }
 }

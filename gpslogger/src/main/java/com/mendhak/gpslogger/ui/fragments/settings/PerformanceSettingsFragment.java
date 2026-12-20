@@ -48,6 +48,9 @@ public class PerformanceSettingsFragment
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        if (preferenceHelper.motionStats != null) {
+            findPreference("adaptive_stats").setSummary(preferenceHelper.motionStats);
+        }
         findPreference(PreferenceNames.MINIMUM_INTERVAL).setOnPreferenceClickListener(this);
         findPreference(PreferenceNames.MINIMUM_INTERVAL).setSummary(String.valueOf(preferenceHelper.getMinimumLoggingInterval()) + getString(R.string.seconds));
 

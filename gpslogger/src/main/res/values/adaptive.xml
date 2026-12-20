@@ -8,5 +8,14 @@
         <item>≈ Running</item>
         <item>≈ Cycling</item>
         <item>≈ Vehicle</item>
+        <item>≈ Moving</item>
     </string-array>
+    <string name="adaptive_profile">Sampling mode</string>
+    <string name="adaptive_stats_title">Session snapshot</string>
+    <string name="adaptive_stats_empty">Reopen while tracking to refresh</string>
+    <string name="adaptive_stats">Wakes %1$d · timeouts %2$d · stale %3$d · corners %4$d · distance skips %5$d</string>
+    <string name="adaptive_saving"> · Power saver</string>
+    <string name="adaptive_retry"> · Retry</string>
+    <string-array name="adaptive_profiles"><item>Balanced · moving 5–15 s</item><item>Economy · moving 30 s</item><item>Detail · moving 5 s, continuous GPS uses more power</item></string-array>
+    <string-array name="adaptive_values" translatable="false"><item>balanced</item><item>eco</item><item>detail</item></string-array>
 </resources>

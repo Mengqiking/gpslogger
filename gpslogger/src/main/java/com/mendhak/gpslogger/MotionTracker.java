@@ -15,13 +15,17 @@ final class MotionTracker implements SensorEventListener {
     private final SensorManager sensors;
     private final Runnable wake;
     private final MotionPolicy policy = new MotionPolicy();
-    private boolean listening;
+    private final Sensor accelerometer;
+    private boolean closed, listening;
     private boolean armed;
     private final Sensor trigger;
     private final TriggerEventListener onMotion = new TriggerEventListener() {
         @Override public void onTrigger(TriggerEvent event) {
             armed = false;
-            if (listening && policy.leaveStill()) wake.run();
+            if (!closed && policy.leaveStill()) {
+                listen();
+                wake.run();
+            }
         }
     };
     private Location previous;
@@ -31,16 +35,27 @@ final class MotionTracker implements SensorEventListener {
         this.sensors = sensors;
         this.wake = wake;
         trigger = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION);
-        Sensor sensor = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-        if (sensor != null) {
-            listening = sensors.registerListener(this, sensor, 200000, 2000000);
+        accelerometer = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        listen();
+    }
+
+    boolean armed() { return armed; }
+
+    private void listen() {
+        if (!closed && !listening && accelerometer != null) {
+            listening = sensors.registerListener(this, accelerometer, 200000, 2000000);
         }
     }
 
     MotionPolicy.Mode mode() { return policy.current(); }
 
     void close() {
+        closed = true;
         disarm();
+        pause();
+    }
+
+    private void pause() {
         if (listening) sensors.unregisterListener(this);
         listening = false;
     }
@@ -67,13 +82,13 @@ final class MotionTracker implements SensorEventListener {
     void observe(Location point) {
         long now = SystemClock.elapsedRealtime();
         long time = point.getElapsedRealtimeNanos() / 1000000L;
-        if (now - time > 15000 || time > now || !point.hasAccuracy() || point.getAccuracy() > 40) return;
+        if (closed || !SamplingPolicy.fresh(now - time) || !point.hasAccuracy() || !(point.getAccuracy() > 0 && point.getAccuracy() <= 40)) return;
         Location old = previous;
         if (old != null && point.getElapsedRealtimeNanos() <= old.getElapsedRealtimeNanos()) return;
         previous = new Location(point);
-        boolean recentSensor = listening && lastSample >= 0 && now - lastSample < 10000;
+        boolean recentSensor = armed || (listening && lastSample >= 0 && now - lastSample < 10000);
         if (point.hasSpeed() && (Build.VERSION.SDK_INT < 26 || !point.hasSpeedAccuracy()
-                || point.getSpeedAccuracyMetersPerSecond() <= 2)) {
+                || point.getSpeedAccuracyMetersPerSecond() <= Math.min(2, Math.max(0.5, point.getSpeed() / 2)))) {
             policy.fix(time, point.getSpeed(), recentSensor);
         } else if (old != null) {
             double seconds = (point.getElapsedRealtimeNanos() - old.getElapsedRealtimeNanos()) / 1e9;
@@ -85,7 +100,12 @@ final class MotionTracker implements SensorEventListener {
                 policy.fix(time, 0, recentSensor);
             }
         }
-        if (mode() != MotionPolicy.Mode.STILL) disarm();
-        else if (!armed && trigger != null) armed = sensors.requestTriggerSensor(onMotion, trigger);
+        if (mode() != MotionPolicy.Mode.STILL) {
+            disarm();
+            listen();
+        } else if (!armed && trigger != null) {
+            armed = sensors.requestTriggerSensor(onMotion, trigger);
+            if (armed) pause();
+        }
     }
 }

@@ -8,5 +8,13 @@
         <item>≈ 跑步</item>
         <item>≈ 骑行</item>
         <item>≈ 乘车</item>
+        <item>≈ 移动中</item>
     </string-array>
+    <string name="adaptive_profile">自适应采样模式</string>
+    <string name="adaptive_stats_title">本次记录统计（进入页面时）</string>
+    <string name="adaptive_stats_empty">开始自适应记录后重新进入查看</string>
+    <string name="adaptive_stats">唤醒 %1$d · 超时 %2$d · 过期 %3$d · 转弯补点 %4$d · 距离过滤 %5$d</string>
+    <string name="adaptive_saving"> · 低电量</string>
+    <string name="adaptive_retry"> · 重试</string>
+    <string-array name="adaptive_profiles"><item>均衡 · 移动 5–15 秒</item><item>省电 · 移动 30 秒</item><item>精细 · 移动 5 秒，持续定位耗电较高</item></string-array>
 </resources>

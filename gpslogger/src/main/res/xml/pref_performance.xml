@@ -10,6 +10,23 @@
         android:defaultValue="true"
         app:iconSpaceReserved="false" />
 
+    <ListPreference
+        android:key="adaptive_profile"
+        android:dependency="adaptive_motion"
+        android:title="@string/adaptive_profile"
+        android:defaultValue="balanced"
+        android:entries="@array/adaptive_profiles"
+        android:entryValues="@array/adaptive_values"
+        app:useSimpleSummaryProvider="true"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:key="adaptive_stats"
+        android:title="@string/adaptive_stats_title"
+        android:summary="@string/adaptive_stats_empty"
+        android:selectable="false"
+        app:iconSpaceReserved="false" />
+
     <SwitchPreferenceCompat
         android:defaultValue="true"
         android:key="log_satellite_locations"

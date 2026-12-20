@@ -19,7 +19,7 @@ jobs:
           java-version: '17'
       - name: Check motion transitions
         run: |
-          javac -d /tmp/checks gpslogger/src/main/java/com/mendhak/gpslogger/MotionPolicy.java checks/MotionCheck.java
+          javac -d /tmp/checks gpslogger/src/main/java/com/mendhak/gpslogger/MotionPolicy.java gpslogger/src/main/java/com/mendhak/gpslogger/SamplingPolicy.java checks/MotionCheck.java
           java -cp /tmp/checks com.mendhak.gpslogger.MotionCheck
       - name: Build standalone test APK
         run: bash gradlew :gpslogger:assembleDebug --no-configuration-cache --stacktrace

@@ -456,13 +456,54 @@ public class GpsLoggingService extends Service  {
     }
 
     private MotionTracker motion;
+    private SamplingPolicy sampling;
+    private long powerCheckedAt, lastActiveFix;
+    private boolean wakePending;
+
+    private void refreshPower() {
+        long now = SystemClock.elapsedRealtime();
+        if (powerCheckedAt != 0 && now - powerCheckedAt < 60000) return;
+        powerCheckedAt = now;
+        android.os.BatteryManager battery = (android.os.BatteryManager) getSystemService(BATTERY_SERVICE);
+        android.os.PowerManager power = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        if (battery != null) {
+            sampling.power(battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY),
+                    Build.VERSION.SDK_INT >= 23 && battery.isCharging(), power != null && power.isPowerSaveMode());
+        }
+    }
+
+    private void acquisitionFailed(boolean timeout) {
+        if (motion == null) return;
+        refreshPower();
+        sampling.failed(timeout);
+        wakePending = false;
+        session.setFirstRetryTimeStamp(0);
+        publishMotion();
+        showNotification();
+    }
+
+    private boolean isCorner(Location point) {
+        Location last = session.getCurrentLocationInfo();
+        if (last == null || !last.hasBearing() || !point.hasBearing() || !last.hasAccuracy()
+                || !point.hasAccuracy() || !point.hasSpeed() || point.getSpeed() < 1.5
+                || !last.hasSpeed() || last.getSpeed() < 1.5) return false;
+        if (Build.VERSION.SDK_INT >= 26 && ((last.hasBearingAccuracy() && last.getBearingAccuracyDegrees() > 20)
+                || (point.hasBearingAccuracy() && point.getBearingAccuracyDegrees() > 20))) return false;
+        return sampling.corner((point.getElapsedRealtimeNanos() - last.getElapsedRealtimeNanos()) / 1000000L,
+                point.distanceTo(last), point.getAccuracy() + last.getAccuracy(), last.getBearing(), point.getBearing());
+    }
+
     private int effectiveInterval() {
-        return motion == null ? preferenceHelper.getMinimumLoggingInterval() : motion.mode().seconds;
+        return motion == null ? preferenceHelper.getMinimumLoggingInterval() : sampling.interval(motion.mode(), motion.armed());
     }
 
     private void releaseMotion() {
         if (motion != null) motion.close();
         motion = null;
+        sampling = null;
+        powerCheckedAt = lastActiveFix = 0;
+        wakePending = false;
+        preferenceHelper.motionStats = null;
         preferenceHelper.motionStatus = null;
     }
 
@@ -470,13 +511,22 @@ public class GpsLoggingService extends Service  {
         if (motion == null) return;
         MotionPolicy.Mode mode = motion.mode();
         preferenceHelper.motionStatus = getResources().getStringArray(R.array.motion_labels)[mode.ordinal()]
-                + " · " + mode.seconds + " s";
+                + " · " + effectiveInterval() + " s"
+                + (sampling.saving ? getString(R.string.adaptive_saving) : "")
+                + (sampling.failures > 0 ? getString(R.string.adaptive_retry) : "");
+        preferenceHelper.motionStats = getString(R.string.adaptive_stats, sampling.wakes, sampling.timeouts,
+                sampling.stale, sampling.turns, sampling.skipped);
     }
 
     private void resumeMotion() {
         if (!session.isStarted() || motion == null) return;
+        sampling.wakes++;
+        sampling.failures = 0;
+        wakePending = true;
+        refreshPower();
         publishMotion();
         showNotification();
+        if (session.isWaitingForLocation()) return;
         stopAlarm();
         startGpsManager();
     }
@@ -501,6 +551,8 @@ public class GpsLoggingService extends Service  {
         session.setStarted(true);
         releaseMotion();
         if (!session.isSinglePointMode() && preferenceHelper.getSharedPreferences().getBoolean("adaptive_motion", true)) {
+            sampling = new SamplingPolicy(preferenceHelper.getSharedPreferences().getString("adaptive_profile", "balanced"));
+            refreshPower();
             motion = new MotionTracker((SensorManager) getSystemService(SENSOR_SERVICE), this::resumeMotion);
             publishMotion();
         }
@@ -928,14 +980,21 @@ public class GpsLoggingService extends Service  {
     }
 
     private void startAbsoluteTimer() {
-        if (preferenceHelper.getAbsoluteTimeoutForAcquiringPosition() >= 1) {
-            handler.postDelayed(stopManagerRunnable, preferenceHelper.getAbsoluteTimeoutForAcquiringPosition() * 1000);
+        int timeout = preferenceHelper.getAbsoluteTimeoutForAcquiringPosition();
+        if (motion != null) {
+            stopAbsoluteTimer(); // GPS, network and fused share one acquisition deadline.
+            timeout = sampling.timeout(timeout);
+        }
+        if (timeout > 0) {
+            handler.postDelayed(stopManagerRunnable, timeout * 1000L);
         }
     }
 
     private Runnable stopManagerRunnable = new Runnable() {
         @Override
         public void run() {
+            if (!session.isStarted()) return;
+            acquisitionFailed(true);
             LOG.warn("Absolute timeout reached, giving up on this point");
             stopManagerAndResetAlarm();
         }
@@ -1094,12 +1153,21 @@ public class GpsLoggingService extends Service  {
             return;
         }
 
+        boolean adaptiveFix = motion != null && !isPassiveLocation && !session.hasDescription()
+                && !session.isSinglePointMode();
+        if (adaptiveFix && !SamplingPolicy.fresh(SystemClock.elapsedRealtime() - loc.getElapsedRealtimeNanos() / 1000000L)) {
+            sampling.stale++;
+            return;
+        }
+        long elapsed = motion != null && lastActiveFix != 0 ? SystemClock.elapsedRealtime() - lastActiveFix
+                : currentTimeStamp - session.getLatestTimeStamp();
+        boolean corner = adaptiveFix && elapsed < effectiveInterval() * 1000L && isCorner(loc);
         // Don't log a point until the user-defined time has elapsed
         // However, if user has set an annotation, just log the point, disregard time and distance filters
         // However, if it's a passive location, disregard the time filter
         if (!isPassiveLocation && !session.hasDescription()
                 && !session.isSinglePointMode()
-                && (currentTimeStamp - session.getLatestTimeStamp()) < (effectiveInterval() * 1000)) {
+                && !corner && !wakePending && elapsed < effectiveInterval() * 1000L) {
             LOG.debug("Received location, but minimum logging interval has not passed. Ignoring.");
             return;
         }
@@ -1167,6 +1235,7 @@ public class GpsLoggingService extends Service  {
                 if (currentTimeStamp - session.getFirstRetryTimeStamp() > preferenceHelper.getLoggingRetryPeriod() * 1000) {
                     LOG.warn("Only accuracy of " + String.valueOf(loc.getAccuracy()) + " m and timeout reached." + getString(R.string.inaccurate_point_discarded));
                     //Give up for now
+                    if (adaptiveFix) acquisitionFailed(false);
                     stopManagerAndResetAlarm();
 
                     //reset timestamp for next time.
@@ -1214,6 +1283,9 @@ public class GpsLoggingService extends Service  {
         }
 
         if (motion != null && !isPassiveLocation) {
+            sampling.failures = 0;
+            wakePending = false;
+            refreshPower();
             motion.observe(loc);
             publishMotion();
         }
@@ -1228,6 +1300,11 @@ public class GpsLoggingService extends Service  {
                     session.getCurrentLatitude(), session.getCurrentLongitude());
 
             if (preferenceHelper.getMinimumDistanceInterval() > distanceTraveled) {
+                if (motion != null) {
+                    sampling.skipped++;
+                    publishMotion();
+                    showNotification();
+                }
                 LOG.warn(String.format(getString(R.string.not_enough_distance_traveled), String.valueOf(Math.floor(distanceTraveled))) + ", point discarded");
                 stopManagerAndResetAlarm();
                 return;
@@ -1242,6 +1319,11 @@ public class GpsLoggingService extends Service  {
         session.setLatestTimeStamp(System.currentTimeMillis());
         session.setHeartbeat(false);
         session.setFirstRetryTimeStamp(0);
+        if (motion != null && !isPassiveLocation) {
+            lastActiveFix = SystemClock.elapsedRealtime();
+            if (corner) sampling.turns++;
+            publishMotion();
+        }
         session.setCurrentLocationInfo(loc);
         setDistanceTraveled(loc);
         showNotification();
@@ -1351,7 +1433,13 @@ public class GpsLoggingService extends Service  {
     }
 
     protected void stopManagerAndResetAlarm() {
-        if (!preferenceHelper.shouldKeepGPSOnBetweenFixes()) {
+        boolean keep = preferenceHelper.shouldKeepGPSOnBetweenFixes();
+        if (motion != null) {
+            if (sampling.profile == SamplingPolicy.Profile.DETAIL && effectiveInterval() == 5) keep = true;
+            if (sampling.saving || sampling.failures > 0 || motion.mode() == MotionPolicy.Mode.STILL
+                    || sampling.profile == SamplingPolicy.Profile.ECO) keep = false;
+        }
+        if (!keep) {
             stopGpsManager();
         }
 
